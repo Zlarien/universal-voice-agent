@@ -1,226 +1,89 @@
----
-title: Immersive Voice Agent
-emoji: "🎭"
-colorFrom: purple
-colorTo: indigo
-sdk: gradio
-sdk_version: "4.44.1"
-app_file: app.py
-pinned: false
-license: mit
-short_description: Talk to any character. Deepgram + GPT-4o-mini + ElevenLabs.
----
-
 # Immersive Voice Agent
 
-> **Incarnez n'importe quel personnage grace a l'IA vocale**
+Name a character, speak into your microphone, and hear it answer aloud in French: a local voice chat app for role-play.
 
-Agent vocal immersif avec deux interfaces : une **application web Gradio** deployable sur HuggingFace Spaces et un **agent terminal** pour usage local. GPT-4o-mini genere le profil du personnage, Deepgram transcrit la voix, ElevenLabs la synthetise.
+![Gradio interface of Immersive Voice Agent running locally without API keys: character name, ambiance, voice mode, microphone, chat history, and a status box listing the three missing keys](docs/interface.png)
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)
-![License](https://img.shields.io/badge/License-MIT-green.svg)
-![Gradio](https://img.shields.io/badge/Gradio-Web%20App-orange.svg)
+🇫🇷 Donnez un nom de personnage, parlez au micro : il vous répond à voix haute. Interface Gradio en français, en local.
 
----
+## Try it
 
-## Deux Interfaces
-
-| | Web (app.py) | Terminal (universal\_agent\_v3.py) |
-|---|---|---|
-| **Pipeline** | Deepgram STT + GPT-4o-mini + ElevenLabs TTS | OpenAI Realtime **ou** Pipeline |
-| **Transport** | Navigateur (micro Gradio) | Daily.co (WebRTC) |
-| **Deploiement** | HuggingFace Spaces (CPU Basic) | Local |
-| **Clonage de voix** | Oui (upload de samples) | Oui (dossier voice\_samples/) |
-| **Prerequis** | 3 cles API | 3-4 cles API + Daily.co |
-
----
-
-## Installation
+Needs [uv](https://docs.astral.sh/uv/). Same commands on Windows and Linux; run here on Windows with Python 3.12 (3.14 and later cannot install the pinned pydantic).
 
 ```bash
-git clone https://github.com/zlarien/universal-voice-agent.git
+git clone https://github.com/Zlarien/universal-voice-agent.git
 cd universal-voice-agent
-
-python -m venv venv
-# Windows: venv\Scripts\activate
-# Mac/Linux: source venv/bin/activate
-
-pip install -r requirements.txt
+uv venv --python 3.12
+uv pip install -r requirements.txt
+uv run python app.py
 ```
 
-Copiez `.env.example` vers `.env` et remplissez vos cles :
+Output on Windows, shortened (run with `GRADIO_SERVER_PORT=8931`; the default port is 7860):
+
+```text
+Using CPython 3.12.16
+Creating virtual environment at: .venv
+Resolved 82 packages in 1.11s
+Installed 82 packages in 9.85s
+Running on local URL:  http://127.0.0.1:8931
+```
+
+Open the URL. Without keys the app starts and lists the missing ones. To talk to a character, create a `.env` file in the folder, then restart:
 
 ```env
-OPENAI_API_KEY=sk-...
-DEEPGRAM_API_KEY=...
-ELEVENLABS_API_KEY=...
+OPENAI_API_KEY=your-key
+DEEPGRAM_API_KEY=your-key
+ELEVENLABS_API_KEY=your-key
 ```
 
----
+Optional: `OPENAI_MODEL` (default `gpt-6-luna`), `ELEVENLABS_VOICE_ID` (one voice for every character), `GRADIO_SERVER_PORT`.
 
-## Obtenir les Cles API
+## How it works
 
-| Service | Lien | Gratuit ? |
-|---------|------|-----------|
-| OpenAI | [platform.openai.com](https://platform.openai.com/api-keys) | Credits prepaid |
-| Deepgram | [console.deepgram.com](https://console.deepgram.com/signup) | $200 de credits offerts |
-| ElevenLabs | [elevenlabs.io](https://elevenlabs.io/app/sign-up) | Plan gratuit disponible |
+```mermaid
+flowchart LR
+  N[Character name] --> P[OpenAI chat model writes the profile]
+  M[Microphone] --> S[Deepgram nova-2, French]
+  S --> L[OpenAI chat model]
+  P --> L
+  L --> T{Voice mode}
+  T --> E[ElevenLabs]
+  T --> F[Free: FakeYou, then gTTS]
+  E --> A[Audio in the browser]
+  F --> A
+```
 
----
+Read first:
 
-## Utilisation
+- [`app.py`](app.py): Gradio interface and the speech to text, chat, speech pipeline.
+- [`free_voice_generator.py`](free_voice_generator.py): fallback voices without ElevenLabs.
+- [`universal_agent_v3.py`](universal_agent_v3.py): experimental terminal agent (Daily.co, Pipecat).
 
-### Application Web (Gradio)
+More in [docs/details.md](docs/details.md): voice cloning, terminal agent, example characters.
+
+## Tests
+
+There is no automated test suite. The only check is that the three files compile:
 
 ```bash
-python app.py
+uv run python -m py_compile app.py free_voice_generator.py universal_agent_v3.py
 ```
 
-Ouvrez `http://localhost:7860` dans votre navigateur.
+It prints nothing and exits with code 0.
 
-1. Entrez un nom de personnage (ex: *Emmanuel Macron*, *Yoda*, *Un pirate*)
-2. Choisissez la longueur du contexte (Court / Moyen / Long)
-3. Optionnel : selectionnez une ambiance, activez le clonage de voix
-4. Cliquez **Lancer l'Agent**
-5. Parlez dans le micro : l'agent repond avec la voix du personnage
+## Limits
 
-#### Deploiement HuggingFace Spaces
+- The `gpt-6-luna` default has not been run against the live OpenAI API, and the voice IDs have not been played with an ElevenLabs key.
+- ElevenLabs does not offer Voice Library voices through the API to free tier accounts ([docs](https://elevenlabs.io/docs/overview/capabilities/voices)). If a voice is refused, set `ELEVENLABS_VOICE_ID` or use the free voice mode (the three keys are still required).
+- Transcription and interface are French only.
+- The terminal agent is untested with current libraries. Its Pipeline mode does not send microphone audio to Deepgram or play the reply back, and its Realtime mode still uses `whisper-1`, which OpenAI [shuts down on 2027-02-26](https://developers.openai.com/api/docs/deprecations).
 
-1. Creez un Space avec le SDK **Gradio**, hardware CPU Basic
-2. Poussez le code : `app.py`, `requirements.txt` et ce `README.md` (son en-tete YAML configure le Space)
-3. Dans **Settings > Variables and secrets**, ajoutez trois **Secrets** :
-   `OPENAI_API_KEY`, `DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`
-4. Le Space demarre automatiquement
+## Context
 
-> **Ne televersez jamais `.env`.** Il est ignore par git, mais l'upload par
-> glisser-deposer dans l'interface web HuggingFace ignore le `.gitignore` :
-> le fichier partirait en clair dans un depot public. Les cles passent
-> uniquement par **Settings > Variables and secrets**.
+Personal project, started in February 2026, to chain speech to text, a language model and speech synthesis in one app. It runs locally and has no hosted demo.
 
-L'application **demarre meme sans les cles** : elle affiche alors un bandeau
-qui liste celles qui manquent, au lieu de planter au boot. Renseignez les
-secrets puis redemarrez le Space (bouton *Restart*, pas besoin de rebuild).
+Clone a voice only with that person's consent, and keep the app on `127.0.0.1`: anyone who can reach it spends your API credits.
 
-### Agent Terminal (local)
+## License
 
-```bash
-python universal_agent_v3.py
-```
-
-Necessite un compte [Daily.co](https://daily.co) (gratuit). Ajoutez dans `.env` :
-
-```env
-DAILY_ROOM_URL=https://votre-domaine.daily.co/room-name
-DAILY_TOKEN=          # vide pour room publique
-```
-
-Deux modes disponibles :
-- **Realtime** : OpenAI Realtime natif (8 voix, ~150ms)
-- **Pipeline** : Deepgram STT + GPT-4o-mini + ElevenLabs TTS (clonage de voix)
-
----
-
-## Exemples de Personnages
-
-| Personnage | Style | Ambiance suggeree |
-|------------|-------|-------------------|
-| Emmanuel Macron | Discours presidentiel | Aucune |
-| Yoda | Syntaxe inversee, sagesse | Foret |
-| Darth Vader | Voix grave, menacant | Vaisseau Spatial |
-| Gandalf | Bienveillant, mysterieux | Taverne |
-| Un vendeur de tapis marocain | Enthousiaste, negociateur | Ville |
-| Un capitaine de sous-marin | Autoritaire, precis | Sous-marin |
-
-**Prompts creatifs** :
-- "Un robot qui decouvre les emotions humaines"
-- "Un chef cuisinier francais qui s'enerve facilement"
-- "Un narrateur de documentaire nature facon David Attenborough"
-
----
-
-## Architecture
-
-```
-immersive-voice-agent/
-├── app.py                  # Interface web Gradio (HuggingFace Spaces)
-├── universal_agent_v3.py   # Agent terminal (Realtime + Pipeline)
-├── requirements.txt        # Dependances Python
-├── .env                    # Variables d'environnement (non versionne)
-├── .env.example            # Template de configuration
-├── .gitignore
-├── README.md
-├── voice_samples/          # Samples vocaux pour clonage (optionnel)
-│   └── emmanuel_macron/
-│       └── sample.mp3
-└── logs/                   # Logs (terminal uniquement)
-```
-
-### Pipeline Web (app.py)
-
-```
-Micro navigateur ──> Deepgram STT ──> GPT-4o-mini ──> ElevenLabs TTS ──> Audio navigateur
-                     (nova-2, fr)     (casting +       (eleven_multilingual_v2)
-                                       conversation)
-```
-
-### Pipeline Terminal - Mode Realtime
-
-```
-Micro ──> Daily.co ──> OpenAI Realtime (speech-to-speech) ──> Daily.co ──> Haut-parleur
-```
-
-### Pipeline Terminal - Mode Pipeline
-
-```
-Micro ──> Daily.co ──> Deepgram STT ──> GPT-4o-mini ──> ElevenLabs TTS ──> Daily.co ──> HP
-```
-
----
-
-## Clonage de Voix
-
-### Via l'interface web
-
-1. Cochez **Clonage de voix**
-2. Uploadez 1 a 3 fichiers audio (.mp3 / .wav) de la personne a cloner
-3. Lancez l'agent : ElevenLabs clone la voix automatiquement
-
-### Via le terminal
-
-Placez des fichiers audio dans `voice_samples/<nom_personnage>/` :
-
-```bash
-mkdir -p voice_samples/emmanuel_macron
-# Ajoutez des .mp3 ou .wav (30s minimum, voix propre)
-```
-
-Si aucun sample n'est disponible, une voix ElevenLabs predefinie est utilisee.
-
----
-
-## Depannage
-
-| Probleme | Solution |
-|----------|----------|
-| "Cle API manquante" | Verifiez `.env` ou les Secrets HuggingFace |
-| Pas de transcription | Verifiez que le micro est autorise dans le navigateur |
-| Erreur STT / TTS | Verifiez vos credits Deepgram / ElevenLabs |
-| "Rate limit exceeded" | Attendez ou verifiez votre quota OpenAI |
-| Audio muet (terminal) | Verifiez `DAILY_ROOM_URL`, room en mode PUBLIC |
-
----
-
-## Licence
-
-MIT License
-
----
-
-*Powered by GPT-4o-mini, Deepgram, ElevenLabs, Gradio, Pipecat*
-
-## Responsible use
-
-- Voice cloning is **off by default**. Only set `ALLOW_VOICE_CLONE=1` for voices you have the right to use, with the person's consent.
-- Do not use this project to impersonate a real person, deceive anyone, or reuse copyrighted audio.
-- The Gradio app listens on `127.0.0.1` by default. Exposing it publicly (`GRADIO_SERVER_NAME=0.0.0.0`) lets anyone spend your API keys.
-- API keys stay in a local `.env` file, which is git-ignored.
+[MIT](LICENSE)

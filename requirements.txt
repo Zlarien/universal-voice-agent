@@ -14,6 +14,10 @@ python-dotenv==1.1.1
 # --- Gradio Web Frontend (app.py) ---
 gradio==4.44.1
 huggingface_hub<1
+# gradio 4.44.1 crashes with pydantic 2.11+ (gradio-app/gradio#10792).
+pydantic>=2.0,<2.11
+# Starlette 1.0 removed the TemplateResponse signature that gradio 4.44.1 calls.
+starlette<1.0
 deepgram-sdk==3.10.1
 elevenlabs==1.58.1
 

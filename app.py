@@ -1,17 +1,19 @@
 """
 Immersive Voice Agent - Gradio Web Frontend
-Pipeline: Deepgram STT -> GPT-4o-mini -> ElevenLabs TTS
-Deployable on HuggingFace Spaces (CPU Basic)
+Pipeline: Deepgram STT -> OpenAI chat model -> ElevenLabs TTS
+Runs locally. API keys come from a .env file or from environment variables.
 """
 
 import json
 import os
 import tempfile
 from io import BytesIO
-import gradio as gr
 from dotenv import load_dotenv
 
-load_dotenv()   # sans ca, les 3 cles du .env ne sont jamais lues en local
+# Avant gradio : il lit GRADIO_SERVER_PORT dès son import.
+load_dotenv()   # sans ça, les 3 clés du .env ne sont jamais lues
+
+import gradio as gr
 from deepgram import DeepgramClient
 from elevenlabs import ElevenLabs
 from openai import OpenAI
@@ -22,6 +24,11 @@ free_tts = VoiceGenerator()
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
+
+# gpt-4o-mini is shut down on 2027-01-14. OPENAI_MODEL overrides the default.
+LLM_MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+# GPT-6 reasons by default: "none" keeps replies fast and inside the token budget.
+LLM_OPTIONS = {"reasoning_effort": "none"} if LLM_MODEL.startswith("gpt-6") else {}
 
 AMBIANCE_DESCRIPTIONS = {
     "Aucune": "",
@@ -66,10 +73,9 @@ def startup_message() -> str:
     absentes = missing_keys()
     if absentes:
         return (
-            "Cles API manquantes : " + ", ".join(absentes) + ".\n"
-            "L'application demarre mais ne peut pas repondre tant qu'elles ne sont pas "
-            "renseignees dans Settings > Variables and secrets du Space "
-            "(ou dans un fichier .env en local)."
+            "Clés API manquantes : " + ", ".join(absentes) + ".\n"
+            "L'application démarre mais ne peut pas répondre tant qu'elles ne sont pas "
+            "renseignées dans un fichier .env ou dans les variables d'environnement."
         )
     return "Choisissez un personnage et cliquez sur 'Lancer l'Agent'."
 
@@ -106,26 +112,28 @@ Format JSON STRICT :
 def _get_openai() -> OpenAI:
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
-        raise EnvironmentError("Cle API manquante : OPENAI_API_KEY. Configurez-la dans les Secrets HuggingFace.")
+        raise EnvironmentError("Clé API manquante : OPENAI_API_KEY. Ajoutez-la dans .env ou dans les variables d'environnement.")
     return OpenAI(api_key=key)
 
 
 def _get_deepgram() -> DeepgramClient:
     key = os.environ.get("DEEPGRAM_API_KEY")
     if not key:
-        raise EnvironmentError("Cle API manquante : DEEPGRAM_API_KEY. Configurez-la dans les Secrets HuggingFace.")
+        raise EnvironmentError("Clé API manquante : DEEPGRAM_API_KEY. Ajoutez-la dans .env ou dans les variables d'environnement.")
     return DeepgramClient(api_key=key)
 
 
 def _get_elevenlabs() -> ElevenLabs:
     key = os.environ.get("ELEVENLABS_API_KEY")
     if not key:
-        raise EnvironmentError("Cle API manquante : ELEVENLABS_API_KEY. Configurez-la dans les Secrets HuggingFace.")
+        raise EnvironmentError("Clé API manquante : ELEVENLABS_API_KEY. Ajoutez-la dans .env ou dans les variables d'environnement.")
     return ElevenLabs(api_key=key)
 
 
 def suggest_voice(character_name: str) -> str:
     """Return the best ElevenLabs voice ID for a character."""
+    if os.getenv("ELEVENLABS_VOICE_ID"):
+        return os.environ["ELEVENLABS_VOICE_ID"]
     name_lower = character_name.lower()
     for key, voice_id in VOICE_SUGGESTIONS.items():
         if key in name_lower:
@@ -134,7 +142,7 @@ def suggest_voice(character_name: str) -> str:
 
 
 def generate_profile(character_name: str, ambiance: str) -> dict:
-    """Call GPT-4o-mini to build a character profile (system_prompt, voice, etc.)."""
+    """Call the chat model to build a character profile (system_prompt, voice, etc.)."""
     client = _get_openai()
 
     ambiance_context = ""
@@ -142,7 +150,7 @@ def generate_profile(character_name: str, ambiance: str) -> dict:
         ambiance_context = f"\n\nCONTEXTE AMBIANT: {AMBIANCE_DESCRIPTIONS[ambiance]}"
 
     response = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model=LLM_MODEL,
         messages=[
             {"role": "system", "content": CASTING_PROMPT},
             {
@@ -155,8 +163,8 @@ def generate_profile(character_name: str, ambiance: str) -> dict:
             },
         ],
         response_format={"type": "json_object"},
-        temperature=0.8,
-        max_tokens=2000,
+        max_completion_tokens=2000,
+        **LLM_OPTIONS,
     )
 
     data = json.loads(response.choices[0].message.content)
@@ -196,7 +204,7 @@ def transcribe_audio(audio_path: str) -> str:
     api_key = os.environ.get("DEEPGRAM_API_KEY")
     if not api_key:
         raise EnvironmentError(
-            "Cle API manquante : DEEPGRAM_API_KEY. Configurez-la dans les Secrets HuggingFace."
+            "Clé API manquante : DEEPGRAM_API_KEY. Ajoutez-la dans .env ou dans les variables d'environnement."
         )
 
     url = "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&language=fr"
@@ -228,16 +236,16 @@ def transcribe_audio(audio_path: str) -> str:
 
 
 def llm_respond(system_prompt: str, conversation: list[dict], context_length: str) -> str:
-    """Generate a response with GPT-4o-mini."""
+    """Generate a response with the chat model."""
     client = _get_openai()
     n = CONTEXT_LENGTH_MAP.get(context_length, 14)
     messages = [{"role": "system", "content": system_prompt}] + conversation[-n:]
 
     response = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model=LLM_MODEL,
         messages=messages,
-        temperature=0.9,
-        max_tokens=500,
+        max_completion_tokens=500,
+        **LLM_OPTIONS,
     )
     return response.choices[0].message.content
 
@@ -505,12 +513,10 @@ with gr.Blocks(
     # Bandeau d'alerte : uniquement si des cles manquent au demarrage
     if missing_keys():
         gr.Markdown(
-            "### Configuration incomplete\n"
-            "Cles API manquantes : **" + ", ".join(missing_keys()) + "**.\n\n"
-            "Sur HuggingFace Spaces : onglet **Settings**, section "
-            "**Variables and secrets**, ajoutez chaque cle en tant que *Secret*, "
-            "puis relancez le Space (**Factory rebuild** non necessaire, un restart suffit).\n\n"
-            "En local : copiez `.env.example` vers `.env` et remplissez les valeurs."
+            "### Configuration incomplète\n"
+            "Clés API manquantes : **" + ", ".join(missing_keys()) + "**.\n\n"
+            "Copiez `.env.example` vers `.env` et remplissez les valeurs, "
+            "ou définissez-les dans les variables d'environnement, puis relancez l'application."
         )
 
     # ---- Row 1 : Configuration ----
@@ -584,7 +590,7 @@ with gr.Blocks(
     )
 
     # Footer
-    gr.HTML('<p id="powered-by">Powered by GPT-4o-mini &bull; Deepgram &bull; ElevenLabs / FakeYou / gTTS</p>')
+    gr.HTML(f'<p id="powered-by">Powered by {LLM_MODEL} &bull; Deepgram &bull; ElevenLabs / FakeYou / gTTS</p>')
 
     # ---- Events ----
 
@@ -644,4 +650,4 @@ with gr.Blocks(
 
 if __name__ == "__main__":
     # Local only by default: a public bind would let anyone spend your API keys.
-    demo.launch(server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=7860)
+    demo.launch(server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"))  # port 7860, or GRADIO_SERVER_PORT

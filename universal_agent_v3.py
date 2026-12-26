@@ -67,6 +67,11 @@ from elevenlabs.types import Voice as ElevenLabsVoice
 load_dotenv(override=True)
 console = Console()
 
+# gpt-4o-mini is shut down on 2027-01-14. OPENAI_MODEL overrides the default.
+LLM_MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+# GPT-6 reasons by default: "none" keeps replies fast and inside the token budget.
+LLM_OPTIONS = {"reasoning_effort": "none"} if LLM_MODEL.startswith("gpt-6") else {}
+
 # Configure Loguru
 logger.remove()
 logger.add(
@@ -217,15 +222,16 @@ class ElevenLabsVoiceCloner:
     Can clone from samples or use existing voices.
     """
     
-    # Mapping of character names to suggested ElevenLabs voices
+    # Mapping of character names to suggested ElevenLabs voices.
+    # Infinity voices: the Default voices expire on 2026-12-31.
     VOICE_SUGGESTIONS = {
-        "macron": "XrM2xpfBbr21lHjPgkQJ",  # French male voice
-        "trump": "cjVigY5qzO86Huf0OWal",     # American male
-        "zelensky": "XB0fDUnXU5powFXDhCwa",  # Deep male
-        "gandalf": "TX3AEvVoIzMeN6CkEd4u",   # Old wise
-        "yoda": "XB0fDUnXU5powFXDhCwa",      # Small wise
-        "darth vader": "XB0fDUnXU5powFXDhCwa",  # Deep villain
-        "spongebob": "N2lVS1w4EtoT3dr4eOWO",  # High pitched
+        "macron": "fnYMz3F5gMEDGMWcH1ex",  # Finley
+        "trump": "l7kNoIfnJKPg7779LI2t",     # Eddie
+        "zelensky": "8dEUmyPMdDdK91vboYih",  # Sawyer
+        "gandalf": "FrS6cKLB1wg4WYgPa9GW",   # Wyatt
+        "yoda": "8dEUmyPMdDdK91vboYih",      # Sawyer
+        "darth vader": "8dEUmyPMdDdK91vboYih",  # Sawyer
+        "spongebob": "fs2OqxduwXgp9foh2xjK",  # Callum
     }
     
     def __init__(self):
@@ -245,6 +251,8 @@ class ElevenLabsVoiceCloner:
         Returns:
             Voice ID to use
         """
+        if os.getenv("ELEVENLABS_VOICE_ID"):
+            return os.environ["ELEVENLABS_VOICE_ID"]
         name_lower = character_name.lower()
         
         # Check direct matches
@@ -254,7 +262,7 @@ class ElevenLabsVoiceCloner:
                 return voice_id
         
         # Default: return a neutral voice
-        return "XB0fDUnXU5powFXDhCwa"  # Default male voice
+        return "8dEUmyPMdDdK91vboYih"  # Sawyer
     
     async def clone_voice(self, config: VoiceCloneConfig) -> str:
         """
@@ -477,7 +485,7 @@ Format JSON STRICT :
                 progress.add_task("casting", total=None)
                 
                 response = self.client.chat.completions.create(
-                    model="gpt-4o-mini",
+                    model=LLM_MODEL,
                     messages=[
                         {"role": "system", "content": self.CASTING_PROMPT},
                         {
@@ -489,8 +497,8 @@ Format JSON STRICT :
                         }
                     ],
                     response_format={"type": "json_object"},
-                    temperature=0.8,
-                    max_tokens=2000
+                    max_completion_tokens=2000,
+                    **LLM_OPTIONS
                 )
             
             data = json.loads(response.choices[0].message.content)
@@ -597,10 +605,10 @@ class PipelineVoiceEngine:
         
         try:
             response = self.llm.chat.completions.create(
-                model="gpt-4o-mini",
+                model=LLM_MODEL,
                 messages=messages,
-                temperature=0.9,
-                max_tokens=500
+                max_completion_tokens=500,
+                **LLM_OPTIONS
             )
             
             assistant_message = response.choices[0].message.content
@@ -625,7 +633,7 @@ class PipelineVoiceEngine:
                 Panel(
                     f"[bold green]Pipeline Mode Activé[/bold green]\n\n"
                     f"STT: [cyan]Deepgram[/cyan]\n"
-                    f"LLM: [cyan]GPT-4o-mini[/cyan]\n"
+                    f"LLM: [cyan]{LLM_MODEL}[/cyan]\n"
                     f"TTS: [cyan]ElevenLabs[/cyan]\n"
                     f"Voix: [yellow]{voice_id}[/yellow]",
                     title="Configuration",
